@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -264,6 +264,12 @@ function DictationWidget() {
   const [error, setError] = useState('')
   const [result, setResult] = useState<DictationResult | null>(null)
   const [canRetry, setCanRetry] = useState(false)
+  const orbRef = useRef<HTMLCanvasElement>(null)
+  const levelRef = useRef(0)
+
+  useEffect(() => {
+    levelRef.current = level
+  }, [level])
 
   useEffect(() => {
     let unlisten: (() => void) | undefined
@@ -298,6 +304,83 @@ function DictationWidget() {
     }, 150)
     return () => window.clearInterval(timer)
   }, [recording])
+
+  useEffect(() => {
+    const canvas = orbRef.current
+    if (!canvas) return
+    const context = canvas.getContext('2d')
+    if (!context) return
+
+    let frame = 0
+    let phase = 0
+    let smoothLevel = 0.15
+    const state = processing ? 'processing' : recording ? 'listening' : 'idle'
+    const themes = {
+      idle: ['#6366f1', '#38bdf8', '#a855f7', 'rgba(99,102,241,.45)', '#818cf8'],
+      listening: ['#10b981', '#06b6d4', '#3b82f6', 'rgba(16,185,129,.55)', '#34d399'],
+      processing: ['#f59e0b', '#ec4899', '#8b5cf6', 'rgba(236,72,153,.55)', '#f472b6'],
+    }
+
+    const draw = () => {
+      const targetLevel = recording ? Math.min(1, levelRef.current) : processing ? 0.5 : 0.12
+      smoothLevel += (targetLevel - smoothLevel) * 0.14
+      phase += processing ? 0.085 : recording ? 0.05 : 0.035
+      const w = canvas.width
+      const h = canvas.height
+      const cx = w / 2
+      const cy = h / 2
+      context.clearRect(0, 0, w, h)
+      const palette = themes[state]
+      const baseRadius = 105 + smoothLevel * 28
+
+      for (let layer = 0; layer < 3; layer++) {
+        context.beginPath()
+        const points = 90
+        for (let i = 0; i <= points; i++) {
+          const angle = (i / points) * Math.PI * 2
+          const wobble =
+            Math.sin(angle * 3 + phase * (1.2 + layer * 0.4) + layer) * (8 + smoothLevel * 22) +
+            Math.cos(angle * 5 - phase * 1.5) * (4 + smoothLevel * 12)
+          const radius = baseRadius - layer * 10 + wobble
+          const x = cx + Math.cos(angle) * radius
+          const y = cy + Math.sin(angle) * radius
+          if (i === 0) context.moveTo(x, y)
+          else context.lineTo(x, y)
+        }
+        context.closePath()
+        const gradient = context.createRadialGradient(
+          cx - 30 + Math.sin(phase + layer) * 20,
+          cy - 30 + Math.cos(phase + layer) * 20,
+          15,
+          cx,
+          cy,
+          baseRadius + 30,
+        )
+        gradient.addColorStop(0, '#ffffff')
+        gradient.addColorStop(0.35, palette[layer])
+        gradient.addColorStop(1, 'rgba(15,23,42,0)')
+        context.globalCompositeOperation = layer === 0 ? 'source-over' : 'screen'
+        context.globalAlpha = layer === 0 ? 0.92 : 0.55
+        context.fillStyle = gradient
+        context.fill()
+      }
+
+      context.globalCompositeOperation = 'source-over'
+      context.globalAlpha = 0.35
+      const shine = context.createRadialGradient(cx - 32, cy - 38, 4, cx - 25, cy - 30, 65)
+      shine.addColorStop(0, '#ffffff')
+      shine.addColorStop(1, 'rgba(255,255,255,0)')
+      context.fillStyle = shine
+      context.beginPath()
+      context.arc(cx, cy, baseRadius * 0.85, 0, Math.PI * 2)
+      context.fill()
+      context.globalAlpha = 1
+      frame = window.requestAnimationFrame(draw)
+    }
+
+    draw()
+    return () => window.cancelAnimationFrame(frame)
+  }, [recording, processing])
 
   const begin = async () => {
     setError('')
@@ -384,44 +467,39 @@ function DictationWidget() {
     }
   }
 
-  return <div className="widget-shell">
-    <div className="widget-header" onMouseDown={() => { void getCurrentWindow().startDragging().catch(e => setError(String(e))) }}>
-      <span className={recording ? 'widget-dot live' : 'widget-dot'} />
-      <strong>TAUR DICTATION</strong>
-      <button className="widget-close" aria-label="Hide widget" onMouseDown={event => event.stopPropagation()} onClick={() => { void getCurrentWindow().hide() }}><X size={15}/></button>
-    </div>
-    <div className="widget-content">
-      {result ? <>
-        <div className="widget-success"><Check size={18}/><span>{result.inserted ? 'Inserted into the active app' : 'Transcription ready'}</span></div>
-        <textarea className="widget-result" readOnly value={result.text} aria-label="Transcription result" />
-        <div className="widget-actions">
-          <button className="widget-secondary" onClick={() => { void copyResult() }}><ClipboardCopy size={15}/>Copy text</button>
-          <button className="widget-secondary" onClick={() => { void getCurrentWindow().hide() }}>Close</button>
-        </div>
-      </> : <>
-        <div className="widget-status">
-          <div className="widget-mic"><Mic size={20}/></div>
-          <div className="widget-details">
-            <strong>{processing ? 'Transcribing with Groq…' : recording ? (paused ? 'Recording paused' : 'Recording — microphone active') : 'Ready when you are'}</strong>
-            <small>{recording ? `${formatTime(duration)} · Input ${Math.round(level * 100)}%` : 'Audio is only sent after you stop.'}</small>
-          </div>
-          <div className="widget-level" aria-label="Microphone input level" style={{ '--level': `${Math.min(100, Math.round(level * 100))}%` } as React.CSSProperties} />
-        </div>
-        {error && <div className="widget-error">{error}</div>}
-        <div className="widget-actions">
-          {!recording && !processing && <button className="widget-primary" onClick={() => { void begin() }}><Mic size={16}/>Start recording</button>}
-          {recording && <>
-            <button className="widget-primary stop" onClick={() => { void finish() }}><Square size={14} fill="currentColor"/>Stop & transcribe</button>
-            <button className="widget-secondary" onClick={() => { void cancel() }}>Cancel</button>
-          </>}
-          {canRetry && !processing && <>
-            <button className="widget-primary" onClick={() => { void retry() }}><RotateCcw size={14}/>Retry transcription</button>
-            <button className="widget-secondary" onClick={() => { void discardRetry() }}>Discard audio</button>
-          </>}
-          {processing && <span className="widget-processing">Please wait…</span>}
-        </div>
-      </>}
-    </div>
+  const visualState = processing ? 'processing' : recording ? 'listening' : 'idle'
+  const statusLabel = processing
+    ? 'Processing…'
+    : recording
+      ? `${paused ? 'Paused' : 'Listening'} · ${formatTime(duration)}`
+      : 'Idle — Drag to move'
+
+  return <div className={`widget-shell orb-widget ${visualState}`} onMouseDown={() => { void getCurrentWindow().startDragging().catch(e => setError(String(e))) }}>
+    <button className="widget-close" aria-label="Hide widget" onMouseDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); void getCurrentWindow().hide() }}><X size={14}/></button>
+    {result ? <div className="orb-result">
+      <div className="widget-success"><Check size={16}/><span>{result.inserted ? 'Inserted into the active app' : 'Transcription ready'}</span></div>
+      <textarea className="widget-result" readOnly value={result.text} aria-label="Transcription result" />
+      <div className="orb-dock">
+        <button className="orb-dock-button" onClick={event => { event.stopPropagation(); void copyResult() }}><ClipboardCopy size={15}/>Copy text</button>
+        <button className="orb-dock-button" onClick={event => { event.stopPropagation(); void getCurrentWindow().hide() }}>Close</button>
+      </div>
+    </div> : <>
+      <canvas ref={orbRef} className="orb-canvas" width={360} height={360} aria-label="Voice dictation visualizer" />
+      <div className="status-pill"><span className="status-dot"/><span>{statusLabel}</span></div>
+      {error && <div className="widget-error">{error}</div>}
+      <div className="orb-dock" onMouseDown={event => event.stopPropagation()}>
+        {!recording && !processing && <button className="orb-dock-button" onClick={() => { void begin() }}><Mic size={15}/>Start</button>}
+        {recording && <>
+          <button className="orb-dock-button stop" onClick={() => { void finish() }}><Square size={13} fill="currentColor"/>Stop</button>
+          <button className="orb-dock-button" onClick={() => { void cancel() }}>Cancel</button>
+        </>}
+        {canRetry && !processing && <>
+          <button className="orb-dock-button" onClick={() => { void retry() }}><RotateCcw size={14}/>Retry</button>
+          <button className="orb-dock-button" onClick={() => { void discardRetry() }}>Discard</button>
+        </>}
+        {processing && <span className="orb-processing">Transcribing…</span>}
+      </div>
+    </>}
   </div>
 }
 

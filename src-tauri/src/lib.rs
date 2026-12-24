@@ -1240,13 +1240,20 @@ pub fn run() {
                 }
             }
             if let Some(window) = app.get_webview_window("dictation-widget") {
-                if let Err(error) = position_dictation_widget(app, &window) {
-                    eprintln!("Could not position dictation widget: {error}");
-                }
-                if let Err(error) = window.show() {
-                    let _ = app.emit("dictation:error", error.to_string());
+                let is_visible = window.is_visible().unwrap_or(false);
+                if is_visible {
+                    if let Err(error) = window.hide() {
+                        let _ = app.emit("dictation:error", error.to_string());
+                    }
                 } else {
-                    let _ = app.emit("dictation:show", ());
+                    if let Err(error) = position_dictation_widget(app, &window) {
+                        eprintln!("Could not position dictation widget: {error}");
+                    }
+                    if let Err(error) = window.show() {
+                        let _ = app.emit("dictation:error", error.to_string());
+                    } else {
+                        let _ = app.emit("dictation:show", ());
+                    }
                 }
             }
         })
@@ -1287,7 +1294,7 @@ pub fn run() {
                 WebviewUrl::App("index.html".into()),
             )
             .title("Taur Dictation")
-            .inner_size(420.0, 142.0)
+            .inner_size(360.0, 390.0)
             .resizable(false)
             .decorations(false)
             .always_on_top(true)
