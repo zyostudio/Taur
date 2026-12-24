@@ -1,23 +1,56 @@
-# Taur
+# Taur for Windows
 
-Taur is a Windows-first desktop voice app built with Tauri 2, React, TypeScript, and Rust. Local microphone recording works without an API key or an internet connection.
+Taur is a lightweight Windows desktop application for microphone recording and system voice playback. It works locally for recording and history without an account, API key, or internet connection.
 
-## Windows installation
+## Features
 
-1. Download `Taur_0.1.0_x64-setup.exe` from `release\windows`.
-2. Run the installer and launch Taur from the Start menu.
-3. Windows WebView2 Runtime is required. The installer will offer to install it if needed.
-4. Open **Recorder** to capture audio offline, or follow the [Groq setup guide](docs/GROQ_SETUP.md) to enable online transcription.
+- Detect and select Windows microphones
+- Start, pause, resume, and stop recording
+- Live input level and recording timer
+- 16-bit PCM WAV recording
+- SQLite recording history with persistence
+- Playback, rename, search, and safe delete
+- Browser-based text-to-speech using voices installed by Windows
+- Official Taur branding
 
-For a portable folder, keep `taur.exe` and `WebView2Loader.dll` together. The WebView2 Runtime must also be installed on Windows.
+Taur does not provide AI transcription, AI providers, AI models, or system-wide dictation.
 
-## Groq transcription
+## System requirements
 
-Taur sends audio to Groq only when you choose **Transcribe with Groq**. Provide your own Groq API key in **Settings → Groq speech-to-text**. The key is stored in the operating system credential manager, not in application settings files or the frontend bundle.
+- Windows 10 or Windows 11, 64-bit
+- A working microphone and Windows microphone permission
+- Microsoft Edge WebView2 Runtime
 
-Groq API usage is subject to your Groq account pricing, rate limits, and terms. Taur does not provide unlimited API access.
+## Installation
 
-See [Groq setup and troubleshooting](docs/GROQ_SETUP.md).
+1. Download `Taur_0.1.0_x64-setup.exe`.
+2. Run the installer.
+3. Launch Taur from the Start menu.
+4. Open **Recorder**, choose a microphone, and select the record button.
+
+The standalone `taur.exe` can only be used as a verified portable executable with its required companion files. Keep `WebView2Loader.dll` beside `taur.exe` and ensure WebView2 Runtime is installed.
+
+## Recording and playback
+
+Recordings are saved in the application data directory under `recordings` and represented in a local SQLite database. Taur does not require network access for this workflow.
+
+If a recording file is missing or was moved outside Taur's recordings directory, playback reports an error and history remains available.
+
+## Text-to-speech
+
+The Text to Speech page uses the voices registered with Windows through the browser speech engine. Voice availability and offline behavior depend on the selected Windows voice.
+
+## Uninstallation
+
+Run Taur's uninstaller from Windows Settings or the application installation directory. Uninstalling the app removes the executable and companion runtime files, but it does not promise to erase user recordings; recording data remains in the Windows application-data location unless manually removed.
+
+## Troubleshooting
+
+- **No microphone detected:** confirm Windows Privacy & security microphone access and reconnect or re-enable the device.
+- **Permission denied:** allow microphone access for Taur and restart the application.
+- **No audio captured:** choose another microphone, confirm Windows input volume, and stop the existing recording before starting another.
+- **Missing recording:** verify that the WAV file was not moved or deleted.
+- **App will not start:** install or repair Microsoft Edge WebView2 Runtime.
 
 ## Development
 
@@ -26,19 +59,11 @@ npm install
 npm run tauri:dev
 ```
 
-## Production builds
+## Production build
 
 ```powershell
 npm run build
 npm run tauri:build -- --bundles nsis
 ```
 
-Linux is **Coming Soon**. Linux packages are not currently provided or verified.
-
-## Current limitations
-
-- Online transcription requires a Groq API key and network access.
-- Audio over 24 MB is split only for valid 16-bit PCM WAV files; larger non-WAV audio must be converted to WAV first.
-- Offline Whisper/Piper models and system-wide dictation are not implemented yet.
-- Text-to-speech currently uses the browser's installed system voices and does not export generated audio.
-- Linux and hardware-dependent recording behavior need testing on their target platforms.
+Linux builds are **Coming Soon** and are not part of this Windows release.

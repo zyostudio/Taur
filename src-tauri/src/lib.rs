@@ -1,7 +1,6 @@
 use std::sync::{Arc, Mutex};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::fs;
-use std::io::Cursor;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
@@ -9,12 +8,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use tauri::{Manager, State};
-
-const GROQ_API_KEY_ACCOUNT: &str = "groq_api_key";
-const GROQ_TRANSCRIPTION_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
-const GROQ_MODELS_URL: &str = "https://api.groq.com/openai/v1/models";
-const MAX_GROQ_FILE_BYTES: u64 = 24 * 1024 * 1024;
-const GROQ_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 
 struct RecordingState {
     stream_ptr: Option<usize>,
@@ -213,6 +206,13 @@ fn stop_recording(app: tauri::AppHandle, state: State<'_, Mutex<RecordingState>>
         }
     }
     let samples = guard.samples.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if samples.is_empty() {
+        guard.samples = Arc::new(Mutex::new(Vec::new()));
+        guard.level = Arc::new(Mutex::new(0.0));
+        guard.paused = Arc::new(Mutex::new(false));
+        guard.error = Arc::new(Mutex::new(None));
+        return Err("No microphone audio was captured. Check the microphone, permission, or selected device, then try again.".into());
+    }
     let duration = if guard.channels > 0 {
         samples.len() as f64 / guard.channels as f64 / guard.sample_rate as f64
     } else { 0.0 };
@@ -277,6 +277,8 @@ fn list_recordings(app: tauri::AppHandle) -> Result<Vec<Recording>, String> {
 
 #[tauri::command]
 fn rename_recording(app: tauri::AppHandle, id: i64, name: String) -> Result<(), String> {
+    let name = name.trim();
+    validate_recording_name(name)?;
     let conn = db(&app)?;
     conn.execute("UPDATE recordings SET name = ?1 WHERE id = ?2", params![name, id])
         .map_err(|e| e.to_string())?;
@@ -291,266 +293,23 @@ fn delete_recording(app: tauri::AppHandle, id: i64) -> Result<(), String> {
         params![id],
         |row| row.get(0),
     ).map_err(|e| e.to_string())?;
+    let (_, recordings_dir) = app_dirs(&app)?;
+    let selected = PathBuf::from(&path);
+    let selected = fs::canonicalize(&selected).unwrap_or(selected);
+    let recordings_dir = fs::canonicalize(&recordings_dir).unwrap_or(recordings_dir);
+    if !selected.starts_with(&recordings_dir) {
+        return Err("Refusing to delete a file outside Taur's recordings directory.".into());
+    }
     conn.execute("DELETE FROM recordings WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
-    if Path::new(&path).exists() {
-        fs::remove_file(path).map_err(|e| e.to_string())?;
+    if selected.exists() {
+        fs::remove_file(selected).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-fn groq_api_key() -> Result<String, String> {
-    keyring::Entry::new("taur", GROQ_API_KEY_ACCOUNT)
-        .map_err(|e| e.to_string())?
-        .get_password()
-        .map_err(|error| match error {
-            keyring::Error::NoEntry => "Add your Groq API key in Settings first.".to_string(),
-            other => format!("Could not access the saved Groq API key: {other}"),
-        })
-}
-
-fn groq_client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-        .map_err(|_| "Could not initialize the secure Groq connection.".to_string())
-}
-
-fn map_groq_status(status: reqwest::StatusCode) -> String {
-    match status.as_u16() {
-        400 => "Groq rejected the audio or request settings. Check the audio format and language.".into(),
-        401 | 403 => "Groq rejected the API key. Check it in Settings.".into(),
-        413 => "The audio exceeds Groq's upload limit.".into(),
-        429 => "Groq rate limit reached. Wait a little and try again.".into(),
-        500..=599 => "Groq is temporarily unavailable. Try again later.".into(),
-        _ => format!("Groq request failed (HTTP {}).", status.as_u16()),
-    }
-}
-
-fn audio_content_type(file_name: &str) -> Result<&'static str, String> {
-    let extension = Path::new(file_name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "wav" => Ok("audio/wav"),
-        "mp3" | "mpeg" | "mpga" => Ok("audio/mpeg"),
-        "m4a" | "mp4" => Ok("audio/mp4"),
-        "ogg" | "oga" | "opus" => Ok("audio/ogg"),
-        "flac" => Ok("audio/flac"),
-        "webm" => Ok("audio/webm"),
-        "aac" => Ok("audio/aac"),
-        _ => Err("Unsupported audio type. Use WAV, MP3, M4A, MP4, OGG, OPUS, FLAC, WEBM, or AAC.".into()),
-    }
-}
-
-fn groq_transcribe_bytes(
-    client: &reqwest::blocking::Client,
-    api_key: &str,
-    model: &str,
-    language: Option<&str>,
-    file_name: &str,
-    bytes: Vec<u8>,
-) -> Result<String, String> {
-    let mime = audio_content_type(file_name)?;
-
-    let file = reqwest::blocking::multipart::Part::bytes(bytes)
-        .file_name(file_name.to_string())
-        .mime_str(mime)
-        .map_err(|_| "Could not prepare the audio file for upload.".to_string())?;
-    let mut form = reqwest::blocking::multipart::Form::new()
-        .text("model", model.to_string())
-        .part("file", file);
-    if let Some(language) = language.filter(|value| !value.is_empty()) {
-        form = form.text("language", language.to_string());
-    }
-
-    let response = client
-        .post(GROQ_TRANSCRIPTION_URL)
-        .bearer_auth(api_key)
-        .multipart(form)
-        .send()
-        .map_err(|error| {
-            if error.is_timeout() {
-                "Groq transcription timed out. Check your connection and try again.".to_string()
-            } else {
-                "Could not reach Groq. Check your internet connection and try again.".to_string()
-            }
-        })?;
-
-    if !response.status().is_success() {
-        return Err(map_groq_status(response.status()));
-    }
-    let result: serde_json::Value = response
-        .json()
-        .map_err(|_| "Groq returned an unreadable transcription response.".to_string())?;
-    result
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| "Groq response did not contain a transcription.".to_string())
-}
-
-#[tauri::command]
-fn groq_key_status() -> Result<bool, String> {
-    match keyring::Entry::new("taur", GROQ_API_KEY_ACCOUNT)
-        .map_err(|e| e.to_string())?
-        .get_password()
-    {
-        Ok(_) => Ok(true),
-        Err(keyring::Error::NoEntry) => Ok(false),
-        Err(error) => Err(format!("Could not access the system credential store: {error}")),
-    }
-}
-
-#[tauri::command]
-fn save_groq_api_key(value: String) -> Result<(), String> {
-    let value = value.trim();
-    if !value.starts_with("gsk_") || value.len() < 20 {
-        return Err("That does not look like a Groq API key.".into());
-    }
-    keyring::Entry::new("taur", GROQ_API_KEY_ACCOUNT)
-        .map_err(|e| e.to_string())?
-        .set_password(value)
-        .map_err(|e| format!("Could not save the Groq API key: {e}"))
-}
-
-#[tauri::command]
-fn delete_groq_api_key() -> Result<(), String> {
-    match keyring::Entry::new("taur", GROQ_API_KEY_ACCOUNT)
-        .map_err(|e| e.to_string())?
-        .delete_credential()
-    {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(format!("Could not remove the Groq API key: {error}")),
-    }
-}
-
-#[tauri::command]
-fn validate_groq_connection() -> Result<String, String> {
-    let api_key = groq_api_key()?;
-    let response = groq_client()?
-        .get(GROQ_MODELS_URL)
-        .bearer_auth(api_key)
-        .send()
-        .map_err(|error| {
-            if error.is_timeout() {
-                "Groq connection timed out. Check your internet connection.".to_string()
-            } else {
-                "Could not reach Groq. Check your internet connection.".to_string()
-            }
-        })?;
-    if !response.status().is_success() {
-        return Err(map_groq_status(response.status()));
-    }
-    Ok("Groq connection verified.".into())
-}
-
-fn wav_chunk(samples: &[i16], spec: hound::WavSpec) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    {
-        let cursor = Cursor::new(&mut bytes);
-        let mut writer = hound::WavWriter::new(cursor, spec)
-            .map_err(|_| "Could not create a WAV audio chunk.".to_string())?;
-        for sample in samples {
-            writer
-                .write_sample(*sample)
-                .map_err(|_| "Could not write a WAV audio chunk.".to_string())?;
-        }
-        writer
-            .finalize()
-            .map_err(|_| "Could not finalize a WAV audio chunk.".to_string())?;
-    }
-    Ok(bytes)
-}
-
-fn transcribe_large_wav(
-    client: &reqwest::blocking::Client,
-    api_key: &str,
-    model: &str,
-    language: Option<&str>,
-    path: &Path,
-) -> Result<String, String> {
-    let mut reader = hound::WavReader::open(path)
-        .map_err(|_| "Large audio can only be split when it is a valid WAV file.".to_string())?;
-    let spec = reader.spec();
-    if spec.sample_format != hound::SampleFormat::Int || spec.bits_per_sample != 16 || spec.channels == 0 {
-        return Err("Audio over 24 MB must be 16-bit PCM WAV to split safely. Convert it to that format or choose a smaller file.".into());
-    }
-
-    let channel_count = usize::from(spec.channels);
-    let chunk_samples = (GROQ_CHUNK_BYTES / std::mem::size_of::<i16>() / channel_count) * channel_count;
-    let mut samples = Vec::with_capacity(chunk_samples);
-    let mut transcripts = Vec::new();
-    for sample in reader.samples::<i16>() {
-        samples.push(sample.map_err(|_| "The WAV file contains invalid audio samples.".to_string())?);
-        if samples.len() == chunk_samples {
-            let chunk = wav_chunk(&samples, spec)?;
-            transcripts.push(groq_transcribe_bytes(
-                client,
-                api_key,
-                model,
-                language,
-                "audio-chunk.wav",
-                chunk,
-            )?);
-            samples.clear();
-        }
-    }
-    if !samples.is_empty() {
-        let chunk = wav_chunk(&samples, spec)?;
-        transcripts.push(groq_transcribe_bytes(
-            client,
-            api_key,
-            model,
-            language,
-            "audio-chunk.wav",
-            chunk,
-        )?);
-    }
-    Ok(transcripts.join(" "))
-}
-
-#[tauri::command]
-fn transcribe_audio(file_path: String, model: String, language: Option<String>) -> Result<String, String> {
-    if !matches!(model.as_str(), "whisper-large-v3-turbo" | "whisper-large-v3") {
-        return Err("Choose a supported Groq transcription model.".into());
-    }
-    if let Some(value) = language.as_ref() {
-        if !value.is_empty()
-            && (value.len() > 8 || !value.chars().all(|character| character.is_ascii_alphabetic() || character == '-'))
-        {
-            return Err("Choose a valid language code or leave language on auto-detect.".into());
-        }
-    }
-
-    let path = PathBuf::from(file_path);
-    let metadata = fs::metadata(&path).map_err(|_| "Could not access the selected audio file.".to_string())?;
-    if !metadata.is_file() || metadata.len() == 0 {
-        return Err("The selected audio file is empty or unavailable.".into());
-    }
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| "The selected audio file has an invalid name.".to_string())?;
-    let api_key = groq_api_key()?;
-    let client = groq_client()?;
-
-    if metadata.len() > MAX_GROQ_FILE_BYTES {
-        if path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.eq_ignore_ascii_case("wav")) != Some(true) {
-            return Err("Audio files over 24 MB must be WAV so Taur can split them without losing audio. Convert this file to WAV first.".into());
-        }
-        return transcribe_large_wav(&client, &api_key, &model, language.as_deref(), &path);
-    }
-
-    let bytes = fs::read(&path).map_err(|_| "Could not read the selected audio file.".to_string())?;
-    groq_transcribe_bytes(&client, &api_key, &model, language.as_deref(), file_name, bytes)
-}
-
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(RecordingState::default()))
         .invoke_handler(tauri::generate_handler![
             list_audio_devices,
@@ -561,15 +320,20 @@ pub fn run() {
             stop_recording,
             list_recordings,
             rename_recording,
-            delete_recording,
-            groq_key_status,
-            save_groq_api_key,
-            delete_groq_api_key,
-            validate_groq_connection,
-            transcribe_audio
+            delete_recording
         ])
         .run(tauri::generate_context!())
         .expect("error while running Taur");
+}
+
+fn validate_recording_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 120 {
+        return Err("Recording name must contain between 1 and 120 characters.".into());
+    }
+    if name.chars().any(|character| matches!(character, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\0'..='\u{001F}')) {
+        return Err("Recording name contains unsupported characters.".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -577,37 +341,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_supported_audio_types_case_insensitively() {
-        assert_eq!(audio_content_type("sample.WAV").unwrap(), "audio/wav");
-        assert_eq!(audio_content_type("sample.mp3").unwrap(), "audio/mpeg");
-        assert_eq!(audio_content_type("sample.m4a").unwrap(), "audio/mp4");
+    fn accepts_normal_recording_names() {
+        assert!(validate_recording_name("Morning interview").is_ok());
+        assert!(validate_recording_name("Take 02").is_ok());
     }
 
     #[test]
-    fn rejects_unsupported_audio_types() {
-        assert!(audio_content_type("sample.txt").is_err());
-        assert!(audio_content_type("recording").is_err());
-    }
-
-    #[test]
-    fn maps_provider_auth_and_rate_limit_errors_without_response_body() {
-        assert!(map_groq_status(reqwest::StatusCode::UNAUTHORIZED).contains("API key"));
-        assert!(map_groq_status(reqwest::StatusCode::TOO_MANY_REQUESTS).to_lowercase().contains("rate limit"));
-        assert!(map_groq_status(reqwest::StatusCode::PAYLOAD_TOO_LARGE).contains("upload limit"));
-    }
-
-    #[test]
-    fn writes_valid_wav_chunks_with_all_samples() {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 16000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let samples = [-1200, 0, 1200];
-        let bytes = wav_chunk(&samples, spec).unwrap();
-        let mut reader = hound::WavReader::new(Cursor::new(bytes)).unwrap();
-        assert_eq!(reader.spec(), spec);
-        assert_eq!(reader.samples::<i16>().collect::<Result<Vec<_>, _>>().unwrap(), samples);
+    fn rejects_empty_long_or_unsafe_recording_names() {
+        assert!(validate_recording_name("").is_err());
+        assert!(validate_recording_name(&"a".repeat(121)).is_err());
+        assert!(validate_recording_name("../outside").is_err());
+        assert!(validate_recording_name("bad:name").is_err());
     }
 }

@@ -16,9 +16,6 @@ cpal = "0.15"
 hound = "3.5"
 rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", features = ["clock"] }
-keyring = { version = "3", features = ["windows-native", "sync-secret-service"] }
-reqwest = { version = "0.12", features = ["blocking", "json", "multipart", "rustls-tls"] }
-tauri-plugin-dialog = "2"
 
 [profile.release]
 panic = "abort"
