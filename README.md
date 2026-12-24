@@ -1,57 +1,46 @@
-# Taur for Windows
+# Taur
 
-Taur is a lightweight Windows desktop application for microphone recording and system voice playback. It works locally for recording and history without an account, API key, or internet connection.
+Taur is a Windows desktop voice workspace for recording, playback, speech, and (in the current development branch) global voice dictation.
 
-[Download Taur v0.1.0 for Windows x64](https://github.com/zyostudio/Taur/releases/download/v0.1.0/Taur_0.1.0_x64-setup.exe) · [Release notes](https://github.com/zyostudio/Taur/releases/tag/v0.1.0)
+> **Release status:** The public [v0.1.0 Windows release](https://github.com/zyostudio/Taur/releases/tag/v0.1.0) is the local recorder and system-voice version. The Groq dictation work on the development branch is not included in that installer and is not yet a released or fully hardware-verified feature.
 
 ## Features
 
+### Local recording
+
 - Detect and select Windows microphones
-- Start, pause, resume, and stop recording
-- Live input level and recording timer
-- 16-bit PCM WAV recording
-- SQLite recording history with persistence
-- Playback, rename, search, and safe delete
-- Browser-based text-to-speech using voices installed by Windows
-- Official Taur branding
+- Start, pause, resume, and stop recording, with a live level meter and timer
+- Save 16-bit PCM WAV files in Taur's application data directory
+- Browse, play, search, rename, and delete recordings, with local SQLite history
+- Record and browse history without internet access or an API key
 
-Taur does not provide AI transcription, AI providers, AI models, or system-wide dictation.
+### Speech tools
 
-## System requirements
+- Read text aloud using voices available through the Windows browser speech engine
+- Development branch: optional global dictation with Groq speech-to-text, a secure Windows Credential Manager key prompt, local transcription history, selectable global shortcuts, and optional Windows sign-in startup
+- Dictation preferences for language, punctuation guidance, and guarded automatic insertion into the original foreground app
+- Dictation requires internet access and a Groq API key. Audio is sent to Groq only after the user stops a dictation; it is not part of public v0.1.0.
 
-- Windows 10 or Windows 11, 64-bit
-- A working microphone and Windows microphone permission
-- Microsoft Edge WebView2 Runtime
+## Download and installation
 
-## Installation
+The current public download is [Taur v0.1.0 for Windows x64](https://github.com/zyostudio/Taur/releases/download/v0.1.0/Taur_0.1.0_x64-setup.exe). Run the installer and launch Taur from the Start menu. For recording, open **Recorder**, select a microphone, and press the record button.
 
-1. [Download `Taur_0.1.0_x64-setup.exe`](https://github.com/zyostudio/Taur/releases/download/v0.1.0/Taur_0.1.0_x64-setup.exe).
-2. Run the installer.
-3. Launch Taur from the Start menu.
-4. Open **Recorder**, choose a microphone, and select the record button.
-
-The `taur.exe` was verified launching with `WebView2Loader.dll` beside it. It is not a single-file portable build, and portable use outside this setup is not guaranteed. WebView2 Runtime is also required.
-
-## Recording and playback
-
-Recordings are saved in the application data directory under `recordings` and represented in a local SQLite database. Taur does not require network access for this workflow.
-
-If a recording file is missing or was moved outside Taur's recordings directory, playback reports an error and history remains available.
+The release targets Windows 10/11 x64 and requires Microsoft Edge WebView2 Runtime. `taur.exe` is not a standalone single-file portable application; required companion runtime files and WebView2 must be available.
 
 ## Text-to-speech
 
-The Text to Speech page uses the voices registered with Windows through the browser speech engine. Voice availability and offline behavior depend on the selected Windows voice.
+The Text to Speech page uses Windows voices exposed by the browser speech engine. Available voices and offline behavior depend on the selected system voice.
 
 ## Uninstallation
 
-Run Taur's uninstaller from Windows Settings or the application installation directory. Uninstalling the app removes the executable and companion runtime files, but it does not promise to erase user recordings; recording data remains in the Windows application-data location unless manually removed.
+Uninstall Taur through Windows Settings or run the uninstaller in Taur's installation directory. User recordings are stored separately in the Windows application-data directory and are not guaranteed to be removed by uninstalling; remove them yourself if desired.
 
 ## Troubleshooting
 
-- **No microphone detected:** confirm Windows Privacy & security microphone access and reconnect or re-enable the device.
-- **Permission denied:** allow microphone access for Taur and restart the application.
-- **No audio captured:** choose another microphone, confirm Windows input volume, and stop the existing recording before starting another.
-- **Missing recording:** verify that the WAV file was not moved or deleted.
+- **No microphone detected:** check Windows microphone privacy permissions, reconnect or re-enable the device, then restart Taur.
+- **Permission denied or no audio:** allow microphone access in Windows Settings, check the selected input and its volume, and close any other active Taur recording.
+- **Missing recording:** playback reports an error if its WAV file was moved or deleted; the history entry may remain.
+- **Dictation unavailable on the public installer:** Groq dictation is development work and is not included in v0.1.0.
 - **App will not start:** install or repair Microsoft Edge WebView2 Runtime.
 
 ## Development
@@ -61,11 +50,11 @@ npm install
 npm run tauri:dev
 ```
 
-## Production build
+Build the frontend and Windows installer with:
 
 ```powershell
 npm run build
 npm run tauri:build -- --bundles nsis
 ```
 
-Linux builds are **Coming Soon** and are not part of this Windows release.
+Linux builds are **Coming Soon** and are not part of the current release.
