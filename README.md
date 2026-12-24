@@ -2,6 +2,8 @@
 
 Taur is a lightweight Windows desktop application for microphone recording and system voice playback. It works locally for recording and history without an account, API key, or internet connection.
 
+[Download Taur v0.1.0 for Windows x64](https://github.com/zyostudio/Taur/releases/download/v0.1.0/Taur_0.1.0_x64-setup.exe) · [Release notes](https://github.com/zyostudio/Taur/releases/tag/v0.1.0)
+
 ## Features
 
 - Detect and select Windows microphones
@@ -23,7 +25,7 @@ Taur does not provide AI transcription, AI providers, AI models, or system-wide 
 
 ## Installation
 
-1. Download `Taur_0.1.0_x64-setup.exe`.
+1. [Download `Taur_0.1.0_x64-setup.exe`](https://github.com/zyostudio/Taur/releases/download/v0.1.0/Taur_0.1.0_x64-setup.exe).
 2. Run the installer.
 3. Launch Taur from the Start menu.
 4. Open **Recorder**, choose a microphone, and select the record button.
