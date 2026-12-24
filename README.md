@@ -30,7 +30,7 @@ Taur does not provide AI transcription, AI providers, AI models, or system-wide 
 3. Launch Taur from the Start menu.
 4. Open **Recorder**, choose a microphone, and select the record button.
 
-The standalone `taur.exe` can only be used as a verified portable executable with its required companion files. Keep `WebView2Loader.dll` beside `taur.exe` and ensure WebView2 Runtime is installed.
+The `taur.exe` was verified launching with `WebView2Loader.dll` beside it. It is not a single-file portable build, and portable use outside this setup is not guaranteed. WebView2 Runtime is also required.
 
 ## Recording and playback
 
